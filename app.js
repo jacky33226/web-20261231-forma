@@ -28,6 +28,7 @@ const get = (id, d) => getAll(d).find((c) => c.id === id)
 const value = (c, s) => esc(c.builtin ? t(s) : s)
 const field = (c, k) => value(c, c[k])
 const pct = (p) => (p?.cert ? 100 : p?.done === 2 ? 67 : p?.done === 1 ? 33 : 0)
+const revision = (c, d = D) => (c.builtin ? (d.visibility?.[c.id] ?? 1) : c.rev)
 const published = (d, c) => !!c && !d.hidden.includes(c.id)
 const accessible = (d, c) => published(d, c) || !!(c && d.study[c.id])
 const searchLabel = '搜尋課程|Search courses|コースを検索'
@@ -122,13 +123,13 @@ function lesson(c, p, part) {
   if (!p) {
     content = `<img src="art-${c.art}.svg" alt="" class="preview"><h2>${t('課程簡介|About this course|概要')}</h2><p>${field(c, 'desc')}</p>
  <p>${t('完成兩個單元並通過測驗，即可領取示範證書。|Complete both lessons and pass the quiz to get a demo certificate.|二つのレッスンを終え、テストに合格するとデモ修了証がもらえます。')}</p>
- ${btn('enroll:' + id + ':' + c.rev, 'play', start)}`
+ ${btn('enroll:' + id + ':' + revision(c), 'play', start)}`
   } else if (index < 2) {
     const note = drafts[id]?.value ?? p.note
     content = `${index === 0 && c.builtin ? `<video aria-label="${field(c, 'title')}" controls playsinline preload="metadata" src="films/${c.art}.mp4" poster="art-${c.art}.svg"></video><small>${t('無聲示範 · 下方附完整講解|Silent demo · Text explanation below|無音デモ・下に解説があります')}</small>` : ''}
  <h2>${t(topics[index][1])}</h2><p class="prose">${text}</p>
  <div class="notes"><label for="note">${icon('notebook-pen')}${t('課程筆記|Course notes|ノート')}</label><textarea id="note" rows="3" maxlength="2500">${esc(note)}</textarea>
- ${btn('note:' + id, '', '儲存筆記|Save notes|ノートを保存', 'btn soft')}</div>
+ <div class="actions">${btn('note:' + id, '', '儲存筆記|Save notes|ノートを保存', 'btn soft')}${btn('compare:' + id, '', '比對最新版|Compare notes|最新版と比較', 'btn soft')}</div></div>
  ${btn('next:' + id + ':' + index, 'check', index < p.done ? '下一步|Continue|次へ' : '完成單元並繼續|Complete and continue|完了して次へ')}`
   } else if (index === 2) {
     content = `<h2>${t(quiz)}</h2><p>${t('答對至少三分之二即可通過，可重複挑戰。|Get at least two thirds correct. Unlimited retries.|3 分の 2 以上で合格。何度でも挑戦できます。')}</p>
@@ -168,7 +169,7 @@ function studio() {
      const live = published(D, c)
      return `<div class="row entry"><div><small>${t(live ? '已發布|Published|公開中' : '未公開|Private|非公開')} · ${t(types[c.type])}</small><h3>${field(c, 'title')}</h3></div><div class="actions">
  ${!c.builtin && !D.study[c.id] ? btn('edit:' + c.id, 'pencil', '編輯|Edit|編集', 'btn soft') : ''}
- ${btn((live ? 'hide:' : 'publish:') + c.id + ':' + c.rev, live ? 'eye-off' : 'eye', live ? '下架|Unlist|非公開にする' : '發布|Publish|公開', live ? 'btn soft' : 'btn')}</div></div>`
+ ${btn((live ? 'hide:' : 'publish:') + c.id + ':' + revision(c), live ? 'eye-off' : 'eye', live ? '下架|Unlist|非公開にする' : '發布|Publish|公開', live ? 'btn soft' : 'btn')}</div></div>`
    })
    .join('')}</div></div>`
 }
@@ -234,7 +235,37 @@ function submit(form, data) {
     )
   }
 }
+async function compareNotes(id) {
+  const input = $('#note')
+  let latest
+  try {
+    latest = (await transact()).study[id]
+  } catch {
+    return warn(blocked)
+  }
+  if (!input.isConnected || dlg.open || !latest) return
+  modal(
+    '比對筆記|Compare notes|ノートの比較',
+    `<div class="notes">
+  <label>${t('本頁草稿，可先複製|Your draft · copy before replacing|下書き・先にコピーできます')}<textarea rows="4" id="oldNote" readonly></textarea></label>
+  <label>${t('已儲存的最新版|Latest saved note|保存済みの最新版')}<textarea rows="4" id="latestNote" readonly></textarea></label>
+  <div class="actions">${btn('latest:' + id + ':' + latest.noteRev, '', '捨棄草稿，使用最新版|Discard draft and load latest|下書きを破棄して最新版を使う')}${btn('close', '', '保留草稿|Keep draft|下書きを保持', 'btn soft')}</div></div>`,
+  )
+  $('#oldNote').value = input.value
+  $('#latestNote').value = latest.note
+}
 function action(k, id, arg, b) {
+  if (k === 'compare') return compareNotes(id)
+  if (k === 'latest') {
+    const input = $('#note')
+    input.value = $('#latestNote').value
+    input.dataset.rev = arg
+    drafts[id] = { value: input.value, rev: +arg }
+    $('#error').hidden = true
+    closeDialog()
+    input.focus()
+    return
+  }
   if (k === 'filter' || k === 'reset') {
     const personal = location.hash === '#mine'
     if (personal) tab = +id
@@ -245,10 +276,22 @@ function action(k, id, arg, b) {
     return
   }
   if (k === 'create') return editor()
-  if (k === 'edit') return editor(get(id))
+  if (k === 'edit') {
+    if (D.study[id]) {
+      render()
+      warn(changed)
+      return
+    }
+    return editor(get(id))
+  }
   if (k === 'hide' || k === 'publish')
     return commit((d) => {
-      valid(get(id, d)?.rev === +arg && published(d, get(id, d)) === (k === 'hide'))
+      const c = get(id, d)
+      valid(c && revision(c, d) === +arg && published(d, c) === (k === 'hide'))
+      if (c.builtin) {
+        d.visibility ??= {}
+        d.visibility[id] = +arg + 1
+      } else c.rev++
       if (k === 'hide') d.hidden.push(id)
       else d.hidden = d.hidden.filter((x) => x !== id)
     })
@@ -270,7 +313,7 @@ function action(k, id, arg, b) {
     return commit(
       (d) => {
         const c = get(id, d)
-        valid(published(d, c) && c.rev === +arg)
+        valid(published(d, c) && revision(c, d) === +arg)
         d.study[id] ??= { done: 0, note: '', noteRev: 0, attempt: 0 }
       },
       () => go('course/' + id + '/0'),
@@ -281,7 +324,10 @@ function action(k, id, arg, b) {
     return commit(
       (d) => {
         const p = d.study[id]
-        valid(p && p.noteRev === rev)
+        valid(
+          p && p.noteRev === rev,
+          '其他分頁已更新筆記。草稿已保留，請按「比對最新版」選擇要使用的版本。|Another tab saved notes. Your draft is kept. Select Compare notes to review both versions.|別のタブで更新されました。下書きは保持されています。「最新版と比較」で確認してください。',
+        )
         if (p.note !== note) {
           p.note = note
           p.noteRev++

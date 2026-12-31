@@ -67,6 +67,11 @@ function shell(brand, nav, active, copy) {
   $('header').innerHTML =
     `<div class="wrap top"><a class="skip" href="#main">${t('跳至內容|Skip to content|本文へ')}</a><a class="logo" href="#home"><img alt="" src="mark.svg">${brand}</a><nav>${nav.map(([path, label, k]) => `<a href="#${path}" ${active === path ? 'aria-current="page"' : ''}>${icon(k)}${t(label)}</a>`).join('')}</nav><label class="language">${icon('globe')}${['繁中', 'EN', '日本語'][lang]}${icon('chevron-down')}<select id="lang" aria-label="${t('語言|Language|言語')}">${['繁體中文', 'English', '日本語'].map((s, i) => opt(i, s, lang)).join('')}</select></label></div>`
   $('footer').innerHTML = `<div class="wrap"><b>${brand}</b> © 2026 <span>${t(copy)}</span></div>`
+  $('.skip').onclick = (event) => {
+    event.preventDefault()
+    main.focus()
+    main.scrollIntoView({ block: 'start' })
+  }
   $('#lang').onchange = (e) => {
     lang = Number(e.target.value)
     try {
